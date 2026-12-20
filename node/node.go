@@ -19,3 +19,9 @@ type Node interface {
 	Step(msg Message) []Message
 	Tick() []Message
 }
+
+// Recoverable is an optional interface for nodes in the crash-recovery model.
+// Cluster.Recover invokes OnRecovery when bringing a crashed node back online.
+type Recoverable interface {
+	OnRecovery() []Message
+}

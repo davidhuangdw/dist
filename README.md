@@ -4,8 +4,9 @@ A Go repository for practicing distributed algorithms. Algorithms are implemente
 
 ## Directory Structure
 
-- `node/` — Common node interface (`Node`) and unified message envelope (`Message`)
+- `node/` — Common node interface (`Node`), optional `Recoverable` hook, and unified message envelope (`Message`)
 - `sim/` — Deterministic simulation engine (virtual network, logical clock, drop/delay/partition faults, node crash/recover) and minimal example test
+- `link/` — Point-to-point links (`FairLossLink`, `StubbornLink`, `PerfectLink`, `LoggedPerfectLink`)
 - `failuredetector/` — Failure detectors (to be implemented)
 - `leaderelection/` — Leader election (to be implemented)
 - `broadcast/` — Broadcast / Uniform Reliable Broadcast (to be implemented)

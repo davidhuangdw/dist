@@ -20,6 +20,8 @@ type Network struct {
 
 	// DropRate is the probability [0, 1] that a newly sent message is dropped.
 	DropRate float64
+	// Dropped counts messages dropped by partitions, link blocks, or DropRate.
+	Dropped int
 	// MinDelay and MaxDelay control message delivery latency in ticks.
 	// If MaxDelay < MinDelay, MinDelay is used. Defaults to 1 when both are 0.
 	MinDelay int
@@ -39,9 +41,11 @@ func NewNetwork(seed int64) *Network {
 // Send enqueues a message at the given logical tick, applying drop and partition rules.
 func (n *Network) Send(now int, msg node.Message) {
 	if n.isBlocked(msg.From, msg.To) {
+		n.Dropped++
 		return
 	}
 	if n.DropRate > 0 && n.rng.Float64() < n.DropRate {
+		n.Dropped++
 		return
 	}
 	delay := n.nextDelay()
@@ -157,8 +161,13 @@ func (c *Cluster) Crash(id node.ID) {
 }
 
 // Recover brings a crashed node back online.
+// If the node implements node.Recoverable, its OnRecovery hook is invoked and
+// any returned messages are injected into the network.
 func (c *Cluster) Recover(id node.ID) {
 	delete(c.crashed, id)
+	if r, ok := c.Nodes[id].(node.Recoverable); ok {
+		c.Send(r.OnRecovery()...)
+	}
 }
 
 // IsCrashed reports whether the given node is currently crashed.
