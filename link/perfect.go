@@ -6,6 +6,11 @@ import (
 	"dist/node"
 )
 
+// PLDeliver is emitted when PerfectLink delivers a deduplicated message.
+type PLDeliver struct {
+	Msg node.Message
+}
+
 type plEnvelope struct {
 	id      string
 	payload any
@@ -14,54 +19,54 @@ type plEnvelope struct {
 // PerfectLink builds reliable, deduplicated point-to-point delivery on top of StubbornLink.
 //
 // Model: crash-stop.
+// Uses: StubbornLink (shared via node.Reactor).
 //
 // Properties:
 //   - Reliable delivery: if a correct node sends m to a correct destination, m is eventually delivered.
 //   - No duplication: no message is delivered more than once.
 //   - No creation: every delivered message was previously sent.
 type PerfectLink struct {
-	id        node.ID
+	*node.Reactor
+
 	sl        *StubbornLink
 	seq       int
 	delivered map[string]bool
 }
 
-// NewPerfectLink creates a PerfectLink for node id.
-func NewPerfectLink(id node.ID) *PerfectLink {
-	return &PerfectLink{
-		id:        id,
-		sl:        NewStubbornLink(id),
+// NewPerfectLink attaches a PerfectLink to r.
+func NewPerfectLink(r *node.Reactor) *PerfectLink {
+	pl := &PerfectLink{
+		Reactor:   r,
+		sl:        UseStubborn(r),
 		delivered: make(map[string]bool),
 	}
+	r.On(pl.onSLDeliver)
+	return pl
 }
 
-func (p *PerfectLink) Send(to node.ID, msgType string, payload any) []node.Message {
+// UsePerfect returns the shared PerfectLink on r.
+func UsePerfect(r *node.Reactor) *PerfectLink {
+	return r.Use("link.perfect", func() *PerfectLink {
+		return NewPerfectLink(r)
+	})
+}
+
+func (p *PerfectLink) Send(to node.ID, msgType string, payload any) {
 	p.seq++
 	env := plEnvelope{
-		id:      string(p.id) + "-" + strconv.Itoa(p.seq),
+		id:      string(p.ID()) + "-" + strconv.Itoa(p.seq),
 		payload: payload,
 	}
-	return p.sl.Send(to, msgType, env)
+	p.sl.Send(to, msgType, env)
 }
 
-func (p *PerfectLink) Deliver(msg node.Message) (node.Message, bool) {
-	raw, ok := p.sl.Deliver(msg)
-	if !ok {
-		return node.Message{}, false
-	}
+func (p *PerfectLink) onSLDeliver(ev SLDeliver) {
+	raw := ev.Msg
 	env, ok := raw.Payload.(plEnvelope)
 	if !ok || p.delivered[env.id] {
-		return node.Message{}, false
+		return
 	}
 	p.delivered[env.id] = true
 	raw.Payload = env.payload
-	return raw, true
-}
-
-func (p *PerfectLink) Tick() []node.Message {
-	return p.sl.Tick()
-}
-
-func (p *PerfectLink) OnRecovery() []node.Message {
-	return p.sl.OnRecovery()
+	p.Emit(PLDeliver{Msg: raw})
 }

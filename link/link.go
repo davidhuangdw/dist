@@ -2,10 +2,8 @@ package link
 
 import "dist/node"
 
-// Link is a point-to-point communication abstraction used by higher-level algorithms.
+// Link is a point-to-point link attached to a node.Reactor.
 type Link interface {
-	Send(to node.ID, msgType string, payload any) []node.Message
-	Deliver(msg node.Message) (node.Message, bool)
-	Tick() []node.Message
-	OnRecovery() []node.Message
+	node.Node
+	Send(to node.ID, msgType string, payload any)
 }

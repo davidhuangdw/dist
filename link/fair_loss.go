@@ -2,6 +2,11 @@ package link
 
 import "dist/node"
 
+// FLDeliver is emitted when FairLossLink receives a raw message.
+type FLDeliver struct {
+	Msg node.Message
+}
+
 // FairLossLink models an unreliable point-to-point link.
 //
 // Model: crash-stop (fair-loss links).
@@ -11,31 +16,32 @@ import "dist/node"
 //   - Finite duplication: if m is sent finitely often, it is delivered finitely often.
 //   - No creation: every delivered message was previously sent.
 type FairLossLink struct {
-	id node.ID
+	*node.Reactor
 }
 
-// NewFairLossLink creates a FairLossLink for node id.
-func NewFairLossLink(id node.ID) *FairLossLink {
-	return &FairLossLink{id: id}
+// NewFairLossLink attaches a FairLossLink to r.
+func NewFairLossLink(r *node.Reactor) *FairLossLink {
+	fl := &FairLossLink{Reactor: r}
+	r.On(fl.onNetDeliver)
+	return fl
 }
 
-func (f *FairLossLink) Send(to node.ID, msgType string, payload any) []node.Message {
-	return []node.Message{{
-		From:    f.id,
+// UseFairLoss returns the shared FairLossLink on r.
+func UseFairLoss(r *node.Reactor) *FairLossLink {
+	return r.Use("link.fairloss", func() *FairLossLink {
+		return NewFairLossLink(r)
+	})
+}
+
+func (f *FairLossLink) Send(to node.ID, msgType string, payload any) {
+	f.Emit(node.NetSend{Msg: node.Message{
+		From:    f.ID(),
 		To:      to,
 		Type:    msgType,
 		Payload: payload,
-	}}
+	}})
 }
 
-func (f *FairLossLink) Deliver(msg node.Message) (node.Message, bool) {
-	return msg, true
-}
-
-func (f *FairLossLink) Tick() []node.Message {
-	return nil
-}
-
-func (f *FairLossLink) OnRecovery() []node.Message {
-	return nil
+func (f *FairLossLink) onNetDeliver(ev node.NetDeliver) {
+	f.Emit(FLDeliver{Msg: ev.Msg})
 }

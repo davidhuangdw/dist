@@ -1,13 +1,20 @@
 package link
 
 import (
+	"maps"
+	"slices"
 	"strconv"
 
 	"dist/node"
 )
 
-// MsgStubbornAck acknowledges receipt of a StubbornLink message.
+// MsgStubbornAck acknowledges a StubbornLink message.
 const MsgStubbornAck = "sl_ack"
+
+// SLDeliver is emitted when StubbornLink delivers a message.
+type SLDeliver struct {
+	Msg node.Message
+}
 
 type slEnvelope struct {
 	id      string
@@ -16,92 +23,81 @@ type slEnvelope struct {
 
 const defaultRetryInterval = 3
 
-// StubbornLink retransmits unacknowledged messages over a FairLossLink.
+// StubbornLink retransmits unacknowledged messages over a shared FairLossLink.
 //
-// Model: crash-recovery.
+// Model: crash-stop.
+// Uses: FairLossLink (shared via node.Reactor).
 //
 // Properties:
 //   - Stubborn delivery: if a correct node sends m to a correct destination, it is delivered until acknowledged.
 //   - No creation: every delivered message was previously sent.
 type StubbornLink struct {
-	id    node.ID
-	fl    *FairLossLink
-	tick  int
-	seq   int
-	sent  map[string]node.Message
-	order []string
+	*node.Reactor
+
+	fl   *FairLossLink
+	tick int
+	seq  int
+	sent map[string]node.Message
 }
 
-// NewStubbornLink creates a StubbornLink for node id.
-func NewStubbornLink(id node.ID) *StubbornLink {
-	return &StubbornLink{
-		id:   id,
-		fl:   NewFairLossLink(id),
-		sent: make(map[string]node.Message),
+// NewStubbornLink attaches a StubbornLink to r.
+func NewStubbornLink(r *node.Reactor) *StubbornLink {
+	sl := &StubbornLink{
+		Reactor: r,
+		fl:      UseFairLoss(r),
+		sent:    make(map[string]node.Message),
 	}
+	r.On(sl.onFLDeliver)
+	r.On(sl.onTick)
+	return sl
 }
 
-func (s *StubbornLink) Send(to node.ID, msgType string, payload any) []node.Message {
+// UseStubborn returns the shared StubbornLink on r.
+func UseStubborn(r *node.Reactor) *StubbornLink {
+	return r.Use("link.stubborn", func() *StubbornLink {
+		return NewStubbornLink(r)
+	})
+}
+
+func (s *StubbornLink) Send(to node.ID, msgType string, payload any) {
 	s.seq++
-	id := string(s.id) + "-" + strconv.Itoa(s.seq)
-	out := s.fl.Send(to, msgType, slEnvelope{id: id, payload: payload})
-	s.sent[id] = out[0]
-	s.order = append(s.order, id)
-	return out
+	id := string(s.ID()) + "-" + strconv.Itoa(s.seq)
+	env := slEnvelope{id: id, payload: payload}
+	s.sent[id] = node.Message{
+		From:    s.ID(),
+		To:      to,
+		Type:    msgType,
+		Payload: env,
+	}
+	s.fl.Send(to, msgType, env)
 }
 
-// Ack returns an acknowledgment message for an incoming StubbornLink message.
-func (s *StubbornLink) Ack(msg node.Message) []node.Message {
-	env, ok := msg.Payload.(slEnvelope)
-	if !ok {
-		return nil
-	}
-	return s.fl.Send(msg.From, MsgStubbornAck, env.id)
-}
-
-func (s *StubbornLink) Deliver(msg node.Message) (node.Message, bool) {
-	raw, ok := s.fl.Deliver(msg)
-	if !ok {
-		return node.Message{}, false
-	}
+func (s *StubbornLink) onFLDeliver(ev FLDeliver) {
+	raw := ev.Msg
 	if raw.Type == MsgStubbornAck {
 		if id, ok := raw.Payload.(string); ok {
 			delete(s.sent, id)
 		}
-		return node.Message{}, false
+		return
 	}
 	env, ok := raw.Payload.(slEnvelope)
 	if !ok {
-		return raw, true
+		s.Emit(SLDeliver{Msg: raw})
+		return
 	}
+	s.fl.Send(raw.From, MsgStubbornAck, env.id)
 	raw.Payload = env.payload
-	return raw, true
+	s.Emit(SLDeliver{Msg: raw})
 }
 
-func (s *StubbornLink) Tick() []node.Message {
+func (s *StubbornLink) onTick(node.Tick) {
 	s.tick++
 	if len(s.sent) == 0 || s.tick%defaultRetryInterval != 0 {
-		return nil
+		return
 	}
-	return s.pending()
-}
-
-func (s *StubbornLink) OnRecovery() []node.Message {
-	return s.pending()
-}
-
-func (s *StubbornLink) pending() []node.Message {
-	if len(s.sent) == 0 {
-		return nil
+	ids := slices.Sorted(maps.Keys(s.sent)) // sorted for test determinism
+	for _, id := range ids {
+		msg := s.sent[id]
+		s.fl.Send(msg.To, msg.Type, msg.Payload)
 	}
-	out := make([]node.Message, 0, len(s.sent))
-	alive := s.order[:0]
-	for _, id := range s.order {
-		if msg, ok := s.sent[id]; ok {
-			out = append(out, msg)
-			alive = append(alive, id)
-		}
-	}
-	s.order = alive
-	return out
 }

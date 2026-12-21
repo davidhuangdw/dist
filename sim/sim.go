@@ -11,24 +11,19 @@ type envelope struct {
 	deliverAt int
 }
 
-// Network simulates an unreliable, asynchronous message-passing network
-// driven by a logical tick clock and a deterministic PRNG.
+// Network simulates an unreliable, deterministic message-passing network.
 type Network struct {
 	rng      *rand.Rand
 	inFlight []envelope
 	blocked  map[node.ID]map[node.ID]bool
 
-	// DropRate is the probability [0, 1] that a newly sent message is dropped.
-	DropRate float64
-	// Dropped counts messages dropped by partitions, link blocks, or DropRate.
-	Dropped int
-	// MinDelay and MaxDelay control message delivery latency in ticks.
-	// If MaxDelay < MinDelay, MinDelay is used. Defaults to 1 when both are 0.
-	MinDelay int
-	MaxDelay int
+	DropRate float64 // [0, 1]
+	Dropped  int     // count dropped by blocks or DropRate
+	MinDelay int     // ticks; defaults to 1 if both 0
+	MaxDelay int     // ticks; uses MinDelay if < MinDelay
 }
 
-// NewNetwork creates a deterministic virtual network seeded with seed.
+// NewNetwork creates a virtual network with seed.
 func NewNetwork(seed int64) *Network {
 	return &Network{
 		rng:      rand.New(rand.NewSource(seed)),
@@ -38,7 +33,7 @@ func NewNetwork(seed int64) *Network {
 	}
 }
 
-// Send enqueues a message at the given logical tick, applying drop and partition rules.
+// Send enqueues msg at tick now, applying block and drop rules.
 func (n *Network) Send(now int, msg node.Message) {
 	if n.isBlocked(msg.From, msg.To) {
 		n.Dropped++
@@ -55,7 +50,7 @@ func (n *Network) Send(now int, msg node.Message) {
 	})
 }
 
-// PopReady removes and returns all messages whose delivery tick is <= now.
+// PopReady removes and returns messages due at or before now.
 func (n *Network) PopReady(now int) []node.Message {
 	var ready []node.Message
 	remaining := n.inFlight[:0]
@@ -70,7 +65,7 @@ func (n *Network) PopReady(now int) []node.Message {
 	return ready
 }
 
-// Partition blocks messages between every node in groupA and every node in groupB (bidirectionally).
+// Partition bidirectionally blocks traffic between groupA and groupB.
 func (n *Network) Partition(groupA, groupB []node.ID) {
 	for _, a := range groupA {
 		for _, b := range groupB {
@@ -80,17 +75,17 @@ func (n *Network) Partition(groupA, groupB []node.ID) {
 	}
 }
 
-// BlockLink drops all future messages from src to dst (unidirectional).
+// BlockLink unidirectionally blocks traffic from src to dst.
 func (n *Network) BlockLink(src, dst node.ID) {
 	n.block(src, dst)
 }
 
-// Heal removes all network partitions and link blocks.
+// Heal clears all partitions and link blocks.
 func (n *Network) Heal() {
 	n.blocked = make(map[node.ID]map[node.ID]bool)
 }
 
-// InFlight returns the number of messages currently in transit.
+// InFlight returns the number of messages in transit.
 func (n *Network) InFlight() int {
 	return len(n.inFlight)
 }
@@ -121,7 +116,7 @@ func (n *Network) nextDelay() int {
 	return minD + n.rng.Intn(maxD-minD+1)
 }
 
-// Cluster orchestrates simulated nodes, logical time, crashes, and the virtual network.
+// Cluster coordinates nodes, logical ticks, crashes, and the virtual network.
 type Cluster struct {
 	Tick    int
 	Nodes   map[node.ID]node.Node
@@ -130,7 +125,7 @@ type Cluster struct {
 	order   []node.ID
 }
 
-// NewCluster creates a deterministic cluster with the given PRNG seed.
+// NewCluster creates a deterministic cluster with seed.
 func NewCluster(seed int64) *Cluster {
 	return &Cluster{
 		Nodes:   make(map[node.ID]node.Node),
@@ -139,7 +134,7 @@ func NewCluster(seed int64) *Cluster {
 	}
 }
 
-// Add registers a node in the cluster.
+// Add registers n in the cluster.
 func (c *Cluster) Add(n node.Node) {
 	id := n.ID()
 	if _, exists := c.Nodes[id]; !exists {
@@ -148,21 +143,19 @@ func (c *Cluster) Add(n node.Node) {
 	c.Nodes[id] = n
 }
 
-// Send injects messages into the virtual network at the current tick.
+// Send injects msgs at the current tick.
 func (c *Cluster) Send(msgs ...node.Message) {
 	for _, msg := range msgs {
 		c.Net.Send(c.Tick, msg)
 	}
 }
 
-// Crash marks a node as crashed so it stops receiving ticks and messages.
+// Crash stops id from receiving ticks and messages.
 func (c *Cluster) Crash(id node.ID) {
 	c.crashed[id] = true
 }
 
-// Recover brings a crashed node back online.
-// If the node implements node.Recoverable, its OnRecovery hook is invoked and
-// any returned messages are injected into the network.
+// Recover restores id and invokes node.Recoverable.OnRecovery if implemented.
 func (c *Cluster) Recover(id node.ID) {
 	delete(c.crashed, id)
 	if r, ok := c.Nodes[id].(node.Recoverable); ok {
@@ -170,22 +163,22 @@ func (c *Cluster) Recover(id node.ID) {
 	}
 }
 
-// IsCrashed reports whether the given node is currently crashed.
+// IsCrashed reports whether id is crashed.
 func (c *Cluster) IsCrashed(id node.ID) bool {
 	return c.crashed[id]
 }
 
-// Partition blocks bidirectional communication between groupA and groupB.
+// Partition bidirectionally blocks traffic between groupA and groupB.
 func (c *Cluster) Partition(groupA, groupB []node.ID) {
 	c.Net.Partition(groupA, groupB)
 }
 
-// Heal removes all network partitions.
+// Heal clears all partitions.
 func (c *Cluster) Heal() {
 	c.Net.Heal()
 }
 
-// Step advances logical time by 1 tick, ticks all live nodes, and delivers ready messages.
+// Step advances Tick by 1, ticks live nodes, and delivers ready messages.
 func (c *Cluster) Step() {
 	c.Tick++
 
@@ -210,15 +203,14 @@ func (c *Cluster) Step() {
 	}
 }
 
-// Run advances the simulation by the specified number of ticks.
+// Run advances the simulation by ticks steps.
 func (c *Cluster) Run(ticks int) {
 	for i := 0; i < ticks; i++ {
 		c.Step()
 	}
 }
 
-// RunUntilIdle advances the simulation until no messages are in flight
-// or maxTicks is reached. It returns true if the network became idle.
+// RunUntilIdle steps until no messages are in flight or maxTicks is reached.
 func (c *Cluster) RunUntilIdle(maxTicks int) bool {
 	for i := 0; i < maxTicks; i++ {
 		c.Step()

@@ -10,71 +10,67 @@ import (
 // MsgBEBDeliver carries a best-effort broadcast message.
 const MsgBEBDeliver = "beb_deliver"
 
-// BEBMessage wraps a broadcast payload with a unique ID and origin.
+// BEBMessage wraps a broadcast payload and is emitted on delivery.
 type BEBMessage struct {
 	ID      string
 	Origin  node.ID
 	Payload any
 }
 
-// BEBNode implements best-effort broadcast over a PerfectLink.
+// BEBNode implements best-effort broadcast over a shared PerfectLink.
 //
 // Model: crash-stop.
+// Uses: PerfectLink (shared via node.Reactor).
 //
 // Properties:
 //   - Validity: if a correct node broadcasts m, every correct node delivers m.
 //   - No duplication: no message is delivered more than once.
 //   - No creation: every delivered message was previously broadcast.
 type BEBNode struct {
-	id        node.ID
-	peers     []node.ID
-	link      link.Link
+	*node.Reactor
+
+	pl        *link.PerfectLink
 	seq       int
 	Delivered []BEBMessage
 }
 
-// NewBEBNode creates a BEBNode backed by a PerfectLink.
-func NewBEBNode(id node.ID, peers []node.ID) *BEBNode {
-	return &BEBNode{
-		id:    id,
-		peers: peers,
-		link:  link.NewPerfectLink(id),
+// NewBEBNode attaches a BEBNode to r.
+func NewBEBNode(r *node.Reactor) *BEBNode {
+	b := &BEBNode{
+		Reactor: r,
+		pl:      link.UsePerfect(r),
 	}
+	r.On(b.onPLDeliver)
+	return b
 }
 
-func (b *BEBNode) ID() node.ID {
-	return b.id
+// UseBEB returns the shared BEBNode on r.
+func UseBEB(r *node.Reactor) *BEBNode {
+	return r.Use("broadcast.beb", func() *BEBNode {
+		return NewBEBNode(r)
+	})
 }
 
-func (b *BEBNode) Tick() []node.Message {
-	return b.link.Tick()
-}
-
-// Broadcast returns MsgBEBDeliver messages for all peers.
-func (b *BEBNode) Broadcast(payload any) []node.Message {
+// Broadcast sends payload to all peers.
+func (b *BEBNode) Broadcast(payload any) {
 	b.seq++
 	bm := BEBMessage{
-		ID:      string(b.id) + "-" + strconv.Itoa(b.seq),
-		Origin:  b.id,
+		ID:      string(b.ID()) + "-" + strconv.Itoa(b.seq),
+		Origin:  b.ID(),
 		Payload: payload,
 	}
-	out := make([]node.Message, 0, len(b.peers))
-	for _, p := range b.peers {
-		out = append(out, b.link.Send(p, MsgBEBDeliver, bm)...)
+	for _, p := range b.Peers() {
+		b.pl.Send(p, MsgBEBDeliver, bm)
 	}
-	return out
 }
 
-func (b *BEBNode) Step(msg node.Message) []node.Message {
+func (b *BEBNode) onPLDeliver(ev link.PLDeliver) {
+	msg := ev.Msg
 	if msg.Type != MsgBEBDeliver {
-		return nil
+		return
 	}
-	delivered, ok := b.link.Deliver(msg)
-	if !ok {
-		return nil
-	}
-	if bm, ok := delivered.Payload.(BEBMessage); ok {
+	if bm, ok := msg.Payload.(BEBMessage); ok {
 		b.Delivered = append(b.Delivered, bm)
+		b.Emit(bm)
 	}
-	return nil
 }

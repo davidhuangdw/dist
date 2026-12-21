@@ -4,19 +4,32 @@ import (
 	"testing"
 
 	"dist/link"
+	"dist/node"
 )
 
 func TestFairLossLink(t *testing.T) {
-	fl := link.NewFairLossLink("A")
-	out := fl.Send("B", "ping", "hello")
+	ra := node.NewReactor("A", []node.ID{"A", "B"})
+	flA := link.NewFairLossLink(ra)
+
+	rb := node.NewReactor("B", []node.ID{"A", "B"})
+	link.NewFairLossLink(rb)
+
+	var got []node.Message
+	rb.On(func(ev link.FLDeliver) {
+		got = append(got, ev.Msg)
+	})
+
+	flA.Send("B", "ping", "hello")
+	out := ra.Flush()
 	if len(out) != 1 || out[0].From != "A" || out[0].To != "B" || out[0].Payload != "hello" {
 		t.Fatalf("unexpected outbound: %+v", out)
 	}
-	got, ok := fl.Deliver(out[0])
-	if !ok || got.Payload != "hello" {
-		t.Fatalf("expected deliver hello, got %+v ok=%v", got, ok)
+
+	rb.Step(out[0])
+	if len(got) != 1 || got[0].Payload != "hello" {
+		t.Fatalf("expected deliver hello, got %+v", got)
 	}
-	if fl.Tick() != nil || fl.OnRecovery() != nil {
+	if ra.Tick() != nil || ra.OnRecovery() != nil {
 		t.Fatalf("fair-loss link should not retransmit")
 	}
 }

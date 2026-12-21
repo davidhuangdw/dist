@@ -15,12 +15,13 @@ func TestBEBValidity(t *testing.T) {
 
 	nodes := make(map[node.ID]*broadcast.BEBNode, len(peers))
 	for _, id := range peers {
-		n := broadcast.NewBEBNode(id, peers)
-		nodes[id] = n
-		c.Add(n)
+		r := node.NewReactor(id, peers)
+		nodes[id] = broadcast.NewBEBNode(r)
+		c.Add(r)
 	}
 
-	c.Send(nodes["A"].Broadcast("hello")...)
+	nodes["A"].Broadcast("hello")
+	c.Send(nodes["A"].Flush()...)
 	c.Run(30)
 
 	if c.Net.Dropped == 0 {
@@ -43,14 +44,15 @@ func TestBEBPartitionHasNoAgreement(t *testing.T) {
 
 	nodes := make(map[node.ID]*broadcast.BEBNode, len(peers))
 	for _, id := range peers {
-		n := broadcast.NewBEBNode(id, peers)
-		nodes[id] = n
-		c.Add(n)
+		r := node.NewReactor(id, peers)
+		nodes[id] = broadcast.NewBEBNode(r)
+		c.Add(r)
 	}
 
 	// Isolate C from A before A broadcasts.
 	c.Net.BlockLink("A", "C")
-	c.Send(nodes["A"].Broadcast("split")...)
+	nodes["A"].Broadcast("split")
+	c.Send(nodes["A"].Flush()...)
 	c.Run(30)
 
 	if c.Net.Dropped == 0 {

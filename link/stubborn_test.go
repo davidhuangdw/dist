@@ -4,50 +4,53 @@ import (
 	"testing"
 
 	"dist/link"
+	"dist/node"
 )
 
 func TestStubbornLinkRetransmitsUntilAcked(t *testing.T) {
-	sender := link.NewStubbornLink("A")
-	receiver := link.NewStubbornLink("B")
+	ra := node.NewReactor("A", []node.ID{"A", "B"})
+	slA := link.NewStubbornLink(ra)
 
-	out := sender.Send("B", "ping", "hi")
+	rb := node.NewReactor("B", []node.ID{"A", "B"})
+	link.NewStubbornLink(rb)
+
+	var got []node.Message
+	rb.On(func(ev link.SLDeliver) {
+		got = append(got, ev.Msg)
+	})
+
+	slA.Send("B", "ping", "hi")
+	out := ra.Flush()
 	if len(out) != 1 {
 		t.Fatalf("expected 1 send, got %d", len(out))
 	}
 
-	// Retransmits periodically on Tick while unacked.
 	var retried int
 	for range 6 {
-		retried += len(sender.Tick())
+		retried += len(ra.Tick())
 	}
 	if retried != 2 {
 		t.Fatalf("expected 2 periodic retransmits in 6 ticks, got %d", retried)
 	}
 
-	// Retransmits on OnRecovery while unacked.
-	if len(sender.OnRecovery()) != 1 {
-		t.Fatalf("expected OnRecovery to retransmit 1 message")
+	// StubbornLink is crash-stop and does not retransmit on OnRecovery.
+	if len(ra.OnRecovery()) != 0 {
+		t.Fatalf("expected OnRecovery to return no messages")
 	}
 
-	// Receiver delivers and sends back an ACK.
-	got, ok := receiver.Deliver(out[0])
-	if !ok || got.Payload != "hi" {
-		t.Fatalf("expected receiver to deliver hi, got %+v ok=%v", got, ok)
+	// Receiver delivers and emits an ACK automatically.
+	acks := rb.Step(out[0])
+	if len(got) != 1 || got[0].Payload != "hi" {
+		t.Fatalf("expected receiver to deliver hi, got %+v", got)
 	}
-	acks := receiver.Ack(out[0])
-	if len(acks) != 1 {
-		t.Fatalf("expected 1 ack, got %d", len(acks))
+	if len(acks) != 1 || acks[0].Type != link.MsgStubbornAck {
+		t.Fatalf("expected 1 ack, got %+v", acks)
 	}
 
 	// Sender processes ACK and stops retransmitting.
-	if _, delivered := sender.Deliver(acks[0]); delivered {
-		t.Fatalf("ack should not be surfaced as an application delivery")
-	}
-	if len(sender.OnRecovery()) != 0 {
-		t.Fatalf("expected no pending messages after ack")
-	}
+	ra.Step(acks[0])
 	for range 6 {
-		if len(sender.Tick()) != 0 {
+		if len(ra.Tick()) != 0 {
 			t.Fatalf("expected no retransmits after ack")
 		}
 	}
