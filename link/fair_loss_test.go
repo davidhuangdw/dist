@@ -14,19 +14,19 @@ func TestFairLossLink(t *testing.T) {
 	rb := node.NewReactor("B", []node.ID{"A", "B"})
 	link.NewFairLossLink(rb)
 
-	var got []node.Message
+	var got []link.FLDeliver
 	rb.On(func(ev link.FLDeliver) {
-		got = append(got, ev.Msg)
+		got = append(got, ev)
 	})
 
-	flA.Send("B", "ping", "hello")
+	flA.Send("B", "hello")
 	out := ra.Flush()
 	if len(out) != 1 || out[0].From != "A" || out[0].To != "B" || out[0].Payload != "hello" {
 		t.Fatalf("unexpected outbound: %+v", out)
 	}
 
 	rb.Step(out[0])
-	if len(got) != 1 || got[0].Payload != "hello" {
+	if len(got) != 1 || got[0].From != "A" || got[0].Payload != "hello" {
 		t.Fatalf("expected deliver hello, got %+v", got)
 	}
 	if ra.Tick() != nil || ra.OnRecovery() != nil {

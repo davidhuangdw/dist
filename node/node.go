@@ -7,7 +7,6 @@ type ID string
 type Message struct {
 	From    ID
 	To      ID
-	Type    string
 	Payload any
 }
 

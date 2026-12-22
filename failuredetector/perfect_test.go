@@ -15,7 +15,7 @@ func TestPerfectFDSuspectsCrashedNode(t *testing.T) {
 	fds := make(map[node.ID]*failuredetector.PerfectFD, len(peers))
 	for _, id := range peers {
 		r := node.NewReactor(id, peers)
-		fds[id] = failuredetector.NewPerfectFD(r, 4)
+		fds[id] = failuredetector.NewPerfectFD(r, 8)
 		c.Add(r)
 	}
 

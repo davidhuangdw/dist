@@ -7,7 +7,10 @@ import (
 	"dist/sim"
 )
 
-// echoNode is a minimal example node that replies "pong" to every "ping".
+type ping struct{}
+type pong struct{}
+
+// echoNode is a minimal example node that replies pong to every ping.
 type echoNode struct {
 	id        node.ID
 	pongsSeen []node.ID
@@ -18,15 +21,14 @@ func (e *echoNode) ID() node.ID { return e.id }
 func (e *echoNode) Tick() []node.Message { return nil }
 
 func (e *echoNode) Step(msg node.Message) []node.Message {
-	switch msg.Type {
-	case "ping":
+	switch msg.Payload.(type) {
+	case ping:
 		return []node.Message{{
 			From:    e.id,
 			To:      msg.From,
-			Type:    "pong",
-			Payload: msg.Payload,
+			Payload: pong{},
 		}}
-	case "pong":
+	case pong:
 		e.pongsSeen = append(e.pongsSeen, msg.From)
 	}
 	return nil
@@ -40,7 +42,7 @@ func TestPingPongWithPartitionAndCrash(t *testing.T) {
 	c.Add(b)
 
 	// 1. Normal ping/pong delivery
-	c.Send(node.Message{From: "A", To: "B", Type: "ping"})
+	c.Send(node.Message{From: "A", To: "B", Payload: ping{}})
 	if !c.RunUntilIdle(10) {
 		t.Fatalf("network did not become idle")
 	}
@@ -50,14 +52,14 @@ func TestPingPongWithPartitionAndCrash(t *testing.T) {
 
 	// 2. Partition blocks traffic until healed
 	c.Partition([]node.ID{"A"}, []node.ID{"B"})
-	c.Send(node.Message{From: "A", To: "B", Type: "ping"})
+	c.Send(node.Message{From: "A", To: "B", Payload: ping{}})
 	c.Run(5)
 	if len(a.pongsSeen) != 1 {
 		t.Fatalf("expected pong to be blocked during partition, got %v", a.pongsSeen)
 	}
 
 	c.Heal()
-	c.Send(node.Message{From: "A", To: "B", Type: "ping"})
+	c.Send(node.Message{From: "A", To: "B", Payload: ping{}})
 	if !c.RunUntilIdle(10) {
 		t.Fatalf("network did not become idle after heal")
 	}
@@ -67,7 +69,7 @@ func TestPingPongWithPartitionAndCrash(t *testing.T) {
 
 	// 3. Crashed node ignores incoming messages
 	c.Crash("B")
-	c.Send(node.Message{From: "A", To: "B", Type: "ping"})
+	c.Send(node.Message{From: "A", To: "B", Payload: ping{}})
 	c.Run(5)
 	if len(a.pongsSeen) != 2 {
 		t.Fatalf("expected no pong from crashed node B, got %v", a.pongsSeen)

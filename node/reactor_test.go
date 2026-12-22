@@ -26,12 +26,12 @@ func TestReactorDeterministicFIFO(t *testing.T) {
 
 	r.On(func(ev testSuspect) {
 		order = append(order, "urb.suspect:"+string(ev.ID))
-		r.Emit(node.NetSend{Msg: node.Message{From: "A", To: "C", Type: "retransmit"}})
+		r.Emit(node.NetSend{Msg: node.Message{From: "A", To: "C", Payload: "retransmit"}})
 	})
 
 	r.On(func(ev testTrust) {
 		order = append(order, "consensus.trust:"+string(ev.Leader))
-		r.Emit(node.NetSend{Msg: node.Message{From: "A", To: "C", Type: "prepare"}})
+		r.Emit(node.NetSend{Msg: node.Message{From: "A", To: "C", Payload: "prepare"}})
 	})
 
 	out := r.Tick()
@@ -40,7 +40,7 @@ func TestReactorDeterministicFIFO(t *testing.T) {
 	if !slices.Equal(order, wantOrder) {
 		t.Fatalf("expected order %v, got %v", wantOrder, order)
 	}
-	if len(out) != 2 || out[0].Type != "retransmit" || out[1].Type != "prepare" {
+	if len(out) != 2 || out[0].Payload != "retransmit" || out[1].Payload != "prepare" {
 		t.Fatalf("unexpected outbound messages: %+v", out)
 	}
 }

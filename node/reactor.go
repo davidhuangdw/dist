@@ -30,26 +30,22 @@ type handlerEntry struct {
 
 // Reactor is a deterministic, single-node FIFO event dispatcher shared by modules on one node.
 type Reactor struct {
-	id        ID
-	peers     []ID
-	activeSvc string
-	services  map[string]any
-	refs      map[string]int
-	svcEvents map[string][]reflect.Type
-	handlers  map[reflect.Type][]handlerEntry
-	queue     []typedEvent
-	out       []Message
+	Registry
+
+	id       ID
+	peers    []ID
+	handlers map[reflect.Type][]handlerEntry
+	queue    []typedEvent
+	out      []Message
 }
 
 // NewReactor creates a Reactor for id with cluster peers.
 func NewReactor(id ID, peers []ID) *Reactor {
 	r := &Reactor{
-		id:        id,
-		peers:     peers,
-		services:  make(map[string]any),
-		refs:      make(map[string]int),
-		svcEvents: make(map[string][]reflect.Type),
-		handlers:  make(map[reflect.Type][]handlerEntry),
+		Registry: NewRegistry(),
+		id:       id,
+		peers:    peers,
+		handlers: make(map[reflect.Type][]handlerEntry),
 	}
 	r.On(func(ev NetSend) {
 		r.out = append(r.out, ev.Msg)
@@ -66,52 +62,10 @@ func (r *Reactor) Peers() []ID {
 	return r.peers
 }
 
-// Use returns a ref-counted singleton under key, scoping On calls inside create to key.
-func (r *Reactor) Use[T any](key string, create func() T) T {
-	r.refs[key]++
-	if v, ok := r.services[key]; ok {
-		return v.(T)
-	}
-	prev := r.activeSvc
-	r.activeSvc = key
-	defer func() { r.activeSvc = prev }()
-
-	v := create()
-	r.services[key] = v
-	return v
-}
-
-// Unuse decrements key's ref count and reclaims its service and handlers at zero.
-func (r *Reactor) Unuse(key string) {
-	if _, ok := r.refs[key]; !ok {
-		return
-	}
-	if r.refs[key]--; r.refs[key] > 0 {
-		return
-	}
-	delete(r.refs, key)
-	delete(r.services, key)
-	for _, typ := range r.svcEvents[key] {
-		entries := r.handlers[typ]
-		kept := entries[:0]
-		for _, e := range entries {
-			if e.svc != key {
-				kept = append(kept, e)
-			}
-		}
-		if len(kept) == 0 {
-			delete(r.handlers, typ)
-		} else {
-			r.handlers[typ] = kept
-		}
-	}
-	delete(r.svcEvents, key)
-}
-
 // On subscribes fn to events of type T.
 func (r *Reactor) On[T any](fn func(ev T)) {
 	typ := reflect.TypeFor[T]()
-	svc := r.activeSvc
+	svc := r.active
 	r.handlers[typ] = append(r.handlers[typ], handlerEntry{
 		svc: svc,
 		fn: func(v any) {
@@ -119,7 +73,24 @@ func (r *Reactor) On[T any](fn func(ev T)) {
 		},
 	})
 	if svc != "" {
-		r.svcEvents[svc] = append(r.svcEvents[svc], typ)
+		r.onRelease(svc, func() {
+			r.removeHandlers(typ, svc)
+		})
+	}
+}
+
+func (r *Reactor) removeHandlers(typ reflect.Type, svc string) {
+	entries := r.handlers[typ]
+	kept := entries[:0]
+	for _, e := range entries {
+		if e.svc != svc {
+			kept = append(kept, e)
+		}
+	}
+	if len(kept) == 0 {
+		delete(r.handlers, typ)
+	} else {
+		r.handlers[typ] = kept
 	}
 }
 
@@ -163,10 +134,11 @@ func (r *Reactor) dispatch(typ reflect.Type, val any) {
 func (r *Reactor) drain() []Message {
 	for len(r.queue) > 0 {
 		ev := r.queue[0]
+		r.queue[0] = typedEvent{} // release reference for GC
 		r.queue = r.queue[1:]
 		r.dispatch(ev.typ, ev.val)
 	}
-	r.queue = nil // release old
+	r.queue = nil // release backing array once empty
 	out := r.out
 	r.out = nil
 	return out

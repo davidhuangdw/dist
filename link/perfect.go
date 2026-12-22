@@ -8,7 +8,8 @@ import (
 
 // PLDeliver is emitted when PerfectLink delivers a deduplicated message.
 type PLDeliver struct {
-	Msg node.Message
+	From    node.ID
+	Payload any
 }
 
 type plEnvelope struct {
@@ -51,22 +52,20 @@ func UsePerfect(r *node.Reactor) *PerfectLink {
 	})
 }
 
-func (p *PerfectLink) Send(to node.ID, msgType string, payload any) {
+func (p *PerfectLink) Send(to node.ID, payload any) {
 	p.seq++
 	env := plEnvelope{
 		id:      string(p.ID()) + "-" + strconv.Itoa(p.seq),
 		payload: payload,
 	}
-	p.sl.Send(to, msgType, env)
+	p.sl.Send(to, env)
 }
 
 func (p *PerfectLink) onSLDeliver(ev SLDeliver) {
-	raw := ev.Msg
-	env, ok := raw.Payload.(plEnvelope)
+	env, ok := ev.Payload.(plEnvelope)
 	if !ok || p.delivered[env.id] {
 		return
 	}
 	p.delivered[env.id] = true
-	raw.Payload = env.payload
-	p.Emit(PLDeliver{Msg: raw})
+	p.Emit(PLDeliver{From: ev.From, Payload: env.payload})
 }

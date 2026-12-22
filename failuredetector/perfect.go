@@ -5,12 +5,8 @@ import (
 	"dist/node"
 )
 
-const (
-	// MsgHeartbeatReq requests a heartbeat reply from a peer.
-	MsgHeartbeatReq = "pfd_hb_req"
-	// MsgHeartbeatResp replies to a heartbeat request.
-	MsgHeartbeatResp = "pfd_hb_resp"
-)
+type hbReq struct{}
+type hbResp struct{}
 
 // Suspect is emitted when a peer is newly suspected.
 type Suspect struct {
@@ -92,16 +88,15 @@ func (p *PerfectFD) onTick(node.Tick) {
 		if peer == self {
 			continue
 		}
-		p.pl.Send(peer, MsgHeartbeatReq, nil)
+		p.pl.Send(peer, hbReq{})
 	}
 }
 
 func (p *PerfectFD) onPLDeliver(ev link.PLDeliver) {
-	msg := ev.Msg
-	switch msg.Type {
-	case MsgHeartbeatReq:
-		p.pl.Send(msg.From, MsgHeartbeatResp, nil)
-	case MsgHeartbeatResp:
-		p.alive[msg.From] = true
+	switch ev.Payload.(type) {
+	case hbReq:
+		p.pl.Send(ev.From, hbResp{})
+	case hbResp:
+		p.alive[ev.From] = true
 	}
 }

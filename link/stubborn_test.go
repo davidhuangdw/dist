@@ -14,12 +14,12 @@ func TestStubbornLinkRetransmitsUntilAcked(t *testing.T) {
 	rb := node.NewReactor("B", []node.ID{"A", "B"})
 	link.NewStubbornLink(rb)
 
-	var got []node.Message
+	var got []link.SLDeliver
 	rb.On(func(ev link.SLDeliver) {
-		got = append(got, ev.Msg)
+		got = append(got, ev)
 	})
 
-	slA.Send("B", "ping", "hi")
+	slA.Send("B", "hi")
 	out := ra.Flush()
 	if len(out) != 1 {
 		t.Fatalf("expected 1 send, got %d", len(out))
@@ -40,11 +40,14 @@ func TestStubbornLinkRetransmitsUntilAcked(t *testing.T) {
 
 	// Receiver delivers and emits an ACK automatically.
 	acks := rb.Step(out[0])
-	if len(got) != 1 || got[0].Payload != "hi" {
+	if len(got) != 1 || got[0].From != "A" || got[0].Payload != "hi" {
 		t.Fatalf("expected receiver to deliver hi, got %+v", got)
 	}
-	if len(acks) != 1 || acks[0].Type != link.MsgStubbornAck {
+	if len(acks) != 1 {
 		t.Fatalf("expected 1 ack, got %+v", acks)
+	}
+	if _, ok := acks[0].Payload.(link.StubbornAck); !ok {
+		t.Fatalf("expected StubbornAck payload, got %T", acks[0].Payload)
 	}
 
 	// Sender processes ACK and stops retransmitting.

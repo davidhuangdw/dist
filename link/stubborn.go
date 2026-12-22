@@ -8,12 +8,15 @@ import (
 	"dist/node"
 )
 
-// MsgStubbornAck acknowledges a StubbornLink message.
-const MsgStubbornAck = "sl_ack"
+// StubbornAck acknowledges a StubbornLink message.
+type StubbornAck struct {
+	ID string
+}
 
 // SLDeliver is emitted when StubbornLink delivers a message.
 type SLDeliver struct {
-	Msg node.Message
+	From    node.ID
+	Payload any
 }
 
 type slEnvelope struct {
@@ -59,35 +62,29 @@ func UseStubborn(r *node.Reactor) *StubbornLink {
 	})
 }
 
-func (s *StubbornLink) Send(to node.ID, msgType string, payload any) {
+func (s *StubbornLink) Send(to node.ID, payload any) {
 	s.seq++
 	id := string(s.ID()) + "-" + strconv.Itoa(s.seq)
 	env := slEnvelope{id: id, payload: payload}
 	s.sent[id] = node.Message{
 		From:    s.ID(),
 		To:      to,
-		Type:    msgType,
 		Payload: env,
 	}
-	s.fl.Send(to, msgType, env)
+	s.fl.Send(to, env)
 }
 
 func (s *StubbornLink) onFLDeliver(ev FLDeliver) {
-	raw := ev.Msg
-	if raw.Type == MsgStubbornAck {
-		if id, ok := raw.Payload.(string); ok {
-			delete(s.sent, id)
-		}
+	if ack, ok := ev.Payload.(StubbornAck); ok {
+		delete(s.sent, ack.ID)
 		return
 	}
-	env, ok := raw.Payload.(slEnvelope)
+	env, ok := ev.Payload.(slEnvelope)
 	if !ok {
-		s.Emit(SLDeliver{Msg: raw})
 		return
 	}
-	s.fl.Send(raw.From, MsgStubbornAck, env.id)
-	raw.Payload = env.payload
-	s.Emit(SLDeliver{Msg: raw})
+	s.fl.Send(ev.From, StubbornAck{ID: env.id})
+	s.Emit(SLDeliver{From: ev.From, Payload: env.payload})
 }
 
 func (s *StubbornLink) onTick(node.Tick) {
@@ -98,6 +95,6 @@ func (s *StubbornLink) onTick(node.Tick) {
 	ids := slices.Sorted(maps.Keys(s.sent)) // sorted for test determinism
 	for _, id := range ids {
 		msg := s.sent[id]
-		s.fl.Send(msg.To, msg.Type, msg.Payload)
+		s.fl.Send(msg.To, msg.Payload)
 	}
 }

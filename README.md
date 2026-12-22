@@ -6,11 +6,11 @@ Distributed algorithms in Go 1.27, composed on a per-node `node.Reactor` and tes
 
 | Package | Status | Summary |
 | --- | --- | --- |
-| `node/` | Ready | `Node`, `Recoverable`, `Message`, `Reactor` (`Use`, `Unuse`, `On`, `Emit`, `Flush`) |
+| `node/` | Ready | `Node`, `Recoverable`, `Message{From, To, Payload}`, `Registry` (`Use`, `Unuse`), `Reactor` (`On`, `Emit`, `Flush`) |
 | `sim/` | Ready | `Network`, `Cluster` (delay, drop, partition, crash/recover) |
 | `link/` | Ready | `FairLossLink`, `StubbornLink`, `PerfectLink` |
 | `failuredetector/` | Ready | `PerfectFD` |
-| `broadcast/` | Ready | `Broadcaster`, `BEBNode` |
+| `broadcast/` | Ready | `Broadcaster`, `BestEffortBr` |
 | `leaderelection/` | Planned | Leader election |
 | `register/` | Planned | Shared registers |
 | `consensus/` | Planned | Consensus |
@@ -20,14 +20,14 @@ Distributed algorithms in Go 1.27, composed on a per-node `node.Reactor` and tes
 | Algorithm | Model | Uses | Emits |
 | --- | --- | --- | --- |
 | `FairLossLink` | crash-stop | `node.NetDeliver` | `FLDeliver`, `node.NetSend` |
-| `StubbornLink` | crash-stop | `FairLossLink` | `SLDeliver` |
+| `StubbornLink` | crash-stop | `FairLossLink` | `SLDeliver`, `StubbornAck` |
 | `PerfectLink` | crash-stop | `StubbornLink` | `PLDeliver` |
 | `PerfectFD` | crash-stop | `PerfectLink` | `Suspect` |
-| `BEBNode` | crash-stop | `PerfectLink` | `BEBMessage` |
+| `BestEffortBr` | crash-stop | `PerfectLink` | `BEBDeliver` |
 
-## Architecture (`node.Reactor`)
+## Architecture (`node.Reactor` + `node.Registry`)
 
-One `node.Reactor` per node; modules on the same node share it via `Use`/`Unuse` (ref-counted, scoped `On` handlers) and communicate with typed events (`On`/`Emit`).
+One `node.Reactor` per node (embedding `node.Registry` for ref-counted `Use`/`Unuse`). Modules communicate via typed `On`/`Emit` events; all `*Deliver` events are `{From, Payload}`.
 
 ```mermaid
 flowchart LR
@@ -36,9 +36,9 @@ flowchart LR
     FL -->|"FLDeliver"| SL["StubbornLink (ACK/Retry)"]
     SL -->|"SLDeliver"| PL["PerfectLink (Dedup)"]
     PL -->|"PLDeliver"| FD["PerfectFD"]
-    PL -->|"PLDeliver"| BEB["BEBNode"]
+    PL -->|"PLDeliver"| BEB["BestEffortBr"]
     FD -->|"Suspect"| Upper["LeaderElection / ..."]
-    BEB -->|"BEBMessage"| App["Upper Layer"]
+    BEB -->|"BEBDeliver"| App["Upper Layer"]
 
     App -.->|"Broadcast"| BEB
     FD -.->|"Send"| PL

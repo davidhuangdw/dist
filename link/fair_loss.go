@@ -4,7 +4,8 @@ import "dist/node"
 
 // FLDeliver is emitted when FairLossLink receives a raw message.
 type FLDeliver struct {
-	Msg node.Message
+	From    node.ID
+	Payload any
 }
 
 // FairLossLink models an unreliable point-to-point link.
@@ -33,15 +34,14 @@ func UseFairLoss(r *node.Reactor) *FairLossLink {
 	})
 }
 
-func (f *FairLossLink) Send(to node.ID, msgType string, payload any) {
+func (f *FairLossLink) Send(to node.ID, payload any) {
 	f.Emit(node.NetSend{Msg: node.Message{
 		From:    f.ID(),
 		To:      to,
-		Type:    msgType,
 		Payload: payload,
 	}})
 }
 
 func (f *FairLossLink) onNetDeliver(ev node.NetDeliver) {
-	f.Emit(FLDeliver{Msg: ev.Msg})
+	f.Emit(FLDeliver{From: ev.Msg.From, Payload: ev.Msg.Payload})
 }
