@@ -8,10 +8,11 @@ Distributed algorithms in Go 1.27, composed on a per-node `node.Reactor` and tes
 | --- | --- | --- |
 | `node/` | Ready | `Node`, `Recoverable`, `Message{From, To, Payload}`, `Registry` (`Use`, `Unuse`), `Reactor` (`On`, `Emit`, `Flush`) |
 | `sim/` | Ready | `Network`, `Cluster` (delay, drop, partition, crash/recover) |
+| `utils/` | Ready | Shared helpers |
 | `link/` | Ready | `FairLossLink`, `StubbornLink`, `PerfectLink` |
-| `failuredetector/` | Ready | `PerfectFD` |
+| `failuredetector/` | Ready | `PerfectFD`, `EventualPerfectFD` |
+| `leaderelection/` | Ready | `MonarchicalLE`, `LowerEpochLE` |
 | `broadcast/` | Ready | `Broadcaster`, `BestEffortBr` |
-| `leaderelection/` | Planned | Leader election |
 | `register/` | Planned | Shared registers |
 | `consensus/` | Planned | Consensus |
 
@@ -23,6 +24,9 @@ Distributed algorithms in Go 1.27, composed on a per-node `node.Reactor` and tes
 | `StubbornLink` | crash-stop | `FairLossLink` | `SLDeliver`, `StubbornAck` |
 | `PerfectLink` | crash-stop | `StubbornLink` | `PLDeliver` |
 | `PerfectFD` | crash-stop | `PerfectLink` | `Suspect` |
+| `EventualPerfectFD` | crash-stop (partial sync) | `PerfectLink` | `Suspect`, `Restore` |
+| `MonarchicalLE` | crash-stop (partial sync) | `EventualPerfectFD` | `Trust` |
+| `LowerEpochLE` | crash-recovery (partial sync) | `FairLossLink` | `Trust` |
 | `BestEffortBr` | crash-stop | `PerfectLink` | `BEBDeliver` |
 
 ## Architecture (`node.Reactor` + `node.Registry`)
@@ -32,12 +36,17 @@ One `node.Reactor` per node (embedding `node.Registry` for ref-counted `Use`/`Un
 ```mermaid
 flowchart LR
     Net["sim.Network"] -->|"Step(msg)"| R["node.Reactor"]
+    Reg["node.Registry (Use/Unuse)"] --- R
+
     R -->|"NetDeliver"| FL["FairLossLink"]
     FL -->|"FLDeliver"| SL["StubbornLink (ACK/Retry)"]
+    FL -->|"FLDeliver"| LE2["LowerEpochLE"]
     SL -->|"SLDeliver"| PL["PerfectLink (Dedup)"]
-    PL -->|"PLDeliver"| FD["PerfectFD"]
+    PL -->|"PLDeliver"| FD["PerfectFD / EventualPerfectFD"]
     PL -->|"PLDeliver"| BEB["BestEffortBr"]
-    FD -->|"Suspect"| Upper["LeaderElection / ..."]
+    FD -->|"Suspect / Restore"| LE["MonarchicalLE"]
+    LE -->|"Trust"| Upper["Consensus / ..."]
+    LE2 -->|"Trust"| Upper
     BEB -->|"BEBDeliver"| App["Upper Layer"]
 
     App -.->|"Broadcast"| BEB
@@ -45,6 +54,7 @@ flowchart LR
     BEB -.->|"Send"| PL
     PL -.->|"Send"| SL
     SL -.->|"Send"| FL
+    LE2 -.->|"Send"| FL
     FL -.->|"NetSend"| R
     R -.->|"[]Message"| Net
 ```

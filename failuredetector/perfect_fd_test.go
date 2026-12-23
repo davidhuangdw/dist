@@ -52,14 +52,14 @@ func TestPerfectFDWithReactor(t *testing.T) {
 
 	var suspectedByA []node.ID
 	ra := node.NewReactor("A", peers)
-	failuredetector.UsePerfect(ra, 4)
+	failuredetector.UsePerfectFD(ra, 5) // >= 2*MaxDelay+1
 	ra.On(func(ev failuredetector.Suspect) {
 		suspectedByA = append(suspectedByA, ev.ID)
 	})
 	c.Add(ra)
 
 	rb := node.NewReactor("B", peers)
-	failuredetector.UsePerfect(rb, 4)
+	failuredetector.UsePerfectFD(rb, 5)
 	c.Add(rb)
 
 	c.Crash("B")

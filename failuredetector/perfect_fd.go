@@ -3,10 +3,11 @@ package failuredetector
 import (
 	"dist/link"
 	"dist/node"
+	"dist/utils"
 )
 
-type hbReq struct{}
-type hbResp struct{}
+type heartbeatReq struct{}
+type heartbeatResp struct{}
 
 // Suspect is emitted when a peer is newly suspected.
 type Suspect struct {
@@ -52,8 +53,8 @@ func NewPerfectFD(r *node.Reactor, timeout int) *PerfectFD {
 	return fd
 }
 
-// UsePerfect returns the shared PerfectFD on r.
-func UsePerfect(r *node.Reactor, timeout int) *PerfectFD {
+// UsePerfectFD returns the shared PerfectFD on r.
+func UsePerfectFD(r *node.Reactor, timeout int) *PerfectFD {
 	return r.Use("fd.perfect", func() *PerfectFD {
 		return NewPerfectFD(r, timeout)
 	})
@@ -64,12 +65,19 @@ func (p *PerfectFD) IsSuspected(id node.ID) bool {
 	return p.suspected[id]
 }
 
+func (p *PerfectFD) Alive() []node.ID {
+	return utils.Exclude(p.Peers(), p.suspected)
+}
+
 func (p *PerfectFD) onTick(node.Tick) {
 	p.tick++
-	if p.tick%p.timeout != 0 {
+	if p.tick < p.timeout {
 		return
 	}
-
+	p.tick = 0
+	p.onTimeout()
+}
+func (p *PerfectFD) onTimeout() {
 	self := p.ID()
 	for _, peer := range p.Peers() {
 		if peer == self {
@@ -88,15 +96,26 @@ func (p *PerfectFD) onTick(node.Tick) {
 		if peer == self {
 			continue
 		}
-		p.pl.Send(peer, hbReq{})
+		p.pl.Send(peer, heartbeatReq{})
 	}
 }
 
 func (p *PerfectFD) onPLDeliver(ev link.PLDeliver) {
 	switch ev.Payload.(type) {
-	case hbReq:
-		p.pl.Send(ev.From, hbResp{})
-	case hbResp:
+	case heartbeatReq:
+		p.pl.Send(ev.From, heartbeatResp{})
+	case heartbeatResp:
 		p.alive[ev.From] = true
 	}
 }
+
+// func exclude(all []node.ID, excluded map[node.ID]bool) []node.ID {
+// 	remain := make([]node.ID, 0, len(all)-len(excluded))
+// 	for _, id := range all {
+// 		if !excluded[id] {
+// 			remain = append(remain, id)
+// 		}
+// 	}
+// 	return remain
+
+// }
