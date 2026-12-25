@@ -2,32 +2,55 @@
 
 Distributed algorithms in Go 1.27, composed on a per-node `node.Reactor` and tested with a deterministic simulator.
 
+Based on *Introduction to Reliable and Secure Distributed Programming* by Christian Cachin, Rachid Guerraoui, and Luís Rodrigues (CGR).
+
 ## Packages
 
 | Package | Status | Summary |
 | --- | --- | --- |
 | `node/` | Ready | `Node`, `Recoverable`, `Message{From, To, Payload}`, `Registry` (`Use`, `Unuse`), `Reactor` (`On`, `Emit`, `Flush`) |
 | `sim/` | Ready | `Network`, `Cluster` (delay, drop, partition, crash/recover) |
-| `utils/` | Ready | Shared helpers |
-| `link/` | Ready | `FairLossLink`, `StubbornLink`, `PerfectLink` |
-| `failuredetector/` | Ready | `PerfectFD`, `EventualPerfectFD` |
-| `leaderelection/` | Ready | `MonarchicalLE`, `LowerEpochLE` |
+| `utils/` | Ready | Shared slice/map helpers |
+| `link/` | Ready | `FairLossLink`, `StubbornLink`, `PerfectLink`, `AuthLink` (`Authority`) |
+| `failuredetector/` | Ready | `PerfectFD`, `EventualPerfectFD`, `ByzantineFD` |
+| `leaderelection/` | Ready | `MonarchicalLE`, `LowerEpochLE`, `ByzantineLE`, `RotatingByzantineLE` |
 | `broadcast/` | Ready | `Broadcaster`, `BestEffortBr` |
 | `register/` | Planned | Shared registers |
 | `consensus/` | Planned | Consensus |
 
 ## Algorithms
 
-| Algorithm | Model | Uses | Emits |
-| --- | --- | --- | --- |
-| `FairLossLink` | crash-stop | `node.NetDeliver` | `FLDeliver`, `node.NetSend` |
-| `StubbornLink` | crash-stop | `FairLossLink` | `SLDeliver`, `StubbornAck` |
-| `PerfectLink` | crash-stop | `StubbornLink` | `PLDeliver` |
-| `PerfectFD` | crash-stop | `PerfectLink` | `Suspect` |
-| `EventualPerfectFD` | crash-stop (partial sync) | `PerfectLink` | `Suspect`, `Restore` |
-| `MonarchicalLE` | crash-stop (partial sync) | `EventualPerfectFD` | `Trust` |
-| `LowerEpochLE` | crash-recovery (partial sync) | `FairLossLink` | `Trust` |
-| `BestEffortBr` | crash-stop | `PerfectLink` | `BEBDeliver` |
+### Links (`link/`)
+
+| Algorithm | Model | Uses | Emits | Notes |
+| --- | --- | --- | --- | --- |
+| `FairLossLink` | crash-stop | `node.NetDeliver` | `FLDeliver`, `node.NetSend` | Base unreliable link |
+| `StubbornLink` | crash-stop | `FairLossLink` | `SLDeliver`, `StubbornAck` | Retransmit until ACK |
+| `PerfectLink` | crash-stop | `StubbornLink` | `PLDeliver` | Deduplicated |
+| `AuthLink` | crash-stop / Byzantine | `PerfectLink`, `Authority` | `ALDeliver` | Idealized signature oracle |
+
+### Failure Detectors (`failuredetector/`)
+
+| Algorithm | Model | Uses | Emits | Notes |
+| --- | --- | --- | --- | --- |
+| `PerfectFD` | crash-stop (sync) | `PerfectLink` | `Suspect` | Heartbeat-based $P$ |
+| `EventualPerfectFD` | crash-stop (partial sync) | `PerfectLink` | `Suspect`, `Restore` | Adaptive timeout $\diamond P$ |
+| `ByzantineFD` | Byzantine ($n \ge 3f+1$) | `AuthLink` | `Suspect` | Passive; $f+1$ accusations |
+
+### Leader Election (`leaderelection/`)
+
+| Algorithm | Model | Uses | Emits | Notes |
+| --- | --- | --- | --- | --- |
+| `MonarchicalLE` | crash-stop (partial sync) | `EventualPerfectFD` | `Trust` | Highest-ranked alive peer |
+| `LowerEpochLE` | crash-recovery (partial sync) | `FairLossLink` | `Trust` | Lowest epoch, periodic heartbeat |
+| `ByzantineLE` | Byzantine ($n \ge 3f+1$) | `AuthLink` | `Trust` | Passive; permanent blacklist ($f+1$) |
+| `RotatingByzantineLE` | Byzantine ($n \ge 3f+1$) | `AuthLink` | `Trust` | Passive; $O(N)$ `highest`, $>f$ amplify / $>2f$ advance |
+
+### Broadcast (`broadcast/`)
+
+| Algorithm | Model | Uses | Emits | Notes |
+| --- | --- | --- | --- | --- |
+| `BestEffortBr` | crash-stop | `PerfectLink` | `BEBDeliver` | Typed payload envelope |
 
 ## Architecture (`node.Reactor` + `node.Registry`)
 
@@ -44,14 +67,21 @@ flowchart LR
     SL -->|"SLDeliver"| PL["PerfectLink (Dedup)"]
     PL -->|"PLDeliver"| FD["PerfectFD / EventualPerfectFD"]
     PL -->|"PLDeliver"| BEB["BestEffortBr"]
+    PL -->|"PLDeliver"| AL["AuthLink (Authority)"]
+    AL -->|"ALDeliver"| BFD["ByzantineFD"]
+    AL -->|"ALDeliver"| BLE["ByzantineLE / RotatingByzantineLE"]
     FD -->|"Suspect / Restore"| LE["MonarchicalLE"]
     LE -->|"Trust"| Upper["Consensus / ..."]
     LE2 -->|"Trust"| Upper
+    BLE -->|"Trust"| Upper
     BEB -->|"BEBDeliver"| App["Upper Layer"]
 
     App -.->|"Broadcast"| BEB
     FD -.->|"Send"| PL
     BEB -.->|"Send"| PL
+    BFD -.->|"Send"| AL
+    BLE -.->|"Send"| AL
+    AL -.->|"Send"| PL
     PL -.->|"Send"| SL
     SL -.->|"Send"| FL
     LE2 -.->|"Send"| FL
@@ -62,5 +92,5 @@ flowchart LR
 ## Run Tests
 
 ```bash
-go test -race -v ./...
+go test -race -v -count=1 ./...
 ```
