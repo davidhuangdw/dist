@@ -10,11 +10,11 @@ Based on *Introduction to Reliable and Secure Distributed Programming* by Christ
 | --- | --- | --- |
 | `node/` | Ready | `Node`, `Recoverable`, `Message{From, To, Payload}`, `Registry` (`Use`, `Unuse`), `Reactor` (`On`, `Emit`, `Flush`) |
 | `sim/` | Ready | `Network`, `Cluster` (delay, drop, partition, crash/recover) |
-| `utils/` | Ready | Shared slice/map helpers |
+| `utils/` | Ready | Shared helpers |
 | `link/` | Ready | `FairLossLink`, `StubbornLink`, `PerfectLink`, `AuthLink` (`Authority`) |
 | `failuredetector/` | Ready | `PerfectFD`, `EventualPerfectFD`, `ByzantineFD` |
 | `leaderelection/` | Ready | `MonarchicalLE`, `LowerEpochLE`, `ByzantineLE`, `RotatingByzantineLE` |
-| `broadcast/` | Ready | `Broadcaster`, `BestEffortBr` |
+| `broadcast/` | Ready | `Broadcaster`, `BestEffortBr`, `MajorAckBr`, `ProbBr`, `LazyProbBr`, `WaitingCausalBr` |
 | `register/` | Planned | Shared registers |
 | `consensus/` | Planned | Consensus |
 
@@ -51,6 +51,10 @@ Based on *Introduction to Reliable and Secure Distributed Programming* by Christ
 | Algorithm | Model | Uses | Emits | Notes |
 | --- | --- | --- | --- | --- |
 | `BestEffortBr` | crash-stop | `PerfectLink` | `BEBDeliver` | Typed payload envelope |
+| `MajorAckBr` | crash-stop (async, $f < N/2$) | `BestEffortBr` | `URBDeliver` | Majority-ack URB, single 3-state `acks` map |
+| `ProbBr` | crash-stop (unreliable) | `FairLossLink` | `PBDeliver` | Eager gossip with `round` TTL |
+| `LazyProbBr` | crash-stop (unreliable + pull) | `ProbBr`, `PerfectLink` | `LPBDeliver` | Per-sender FIFO, pull repair & `gapTimeout` skip |
+| `WaitingCausalBr` | crash-stop (async, $f < N/2$) | `MajorAckBr` | `CRBDeliver` | Vector clock causal order (CGR Alg. 3.15) |
 
 ## Architecture (`node.Reactor` + `node.Registry`)
 
@@ -64,19 +68,30 @@ flowchart LR
     R -->|"NetDeliver"| FL["FairLossLink"]
     FL -->|"FLDeliver"| SL["StubbornLink (ACK/Retry)"]
     FL -->|"FLDeliver"| LE2["LowerEpochLE"]
+    FL -->|"FLDeliver"| PB["ProbBr (Gossip/TTL)"]
     SL -->|"SLDeliver"| PL["PerfectLink (Dedup)"]
     PL -->|"PLDeliver"| FD["PerfectFD / EventualPerfectFD"]
     PL -->|"PLDeliver"| BEB["BestEffortBr"]
+    PL -->|"PLDeliver"| LPB["LazyProbBr (Pull/Timeout)"]
     PL -->|"PLDeliver"| AL["AuthLink (Authority)"]
+    PB -->|"PBDeliver"| LPB
+    BEB -->|"BEBDeliver"| URB["MajorAckBr (URB)"]
+    URB -->|"URBDeliver"| CRB["WaitingCausalBr"]
     AL -->|"ALDeliver"| BFD["ByzantineFD"]
     AL -->|"ALDeliver"| BLE["ByzantineLE / RotatingByzantineLE"]
     FD -->|"Suspect / Restore"| LE["MonarchicalLE"]
     LE -->|"Trust"| Upper["Consensus / ..."]
     LE2 -->|"Trust"| Upper
     BLE -->|"Trust"| Upper
-    BEB -->|"BEBDeliver"| App["Upper Layer"]
+    CRB -->|"CRBDeliver"| App["Upper Layer"]
+    LPB -->|"LPBDeliver"| App
 
-    App -.->|"Broadcast"| BEB
+    App -.->|"Broadcast"| CRB
+    CRB -.->|"Broadcast"| URB
+    URB -.->|"Broadcast"| BEB
+    LPB -.->|"Broadcast"| PB
+    LPB -.->|"Pull"| PL
+    PB -.->|"Send"| FL
     FD -.->|"Send"| PL
     BEB -.->|"Send"| PL
     BFD -.->|"Send"| AL
